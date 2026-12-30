@@ -1,0 +1,316 @@
+syntax = "proto3";
+
+package crystal.creditrisk.v1;
+
+option go_package = "crystal-gateway/gen/creditriskpb;creditriskpb";
+
+// CreditRiskService defines the internal gRPC contract between the Go API Gateway
+// and the Python ML Engine. Raw PII fields (name, NIK, account number) MUST NEVER
+// be included in requests or responses on this interface.
+service CreditRiskService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Score(ScoreRequest) returns (ScoreResponse);
+  rpc BatchScore(BatchScoreRequest) returns (BatchScoreResponse);
+  rpc GetModelCard(ModelCardRequest) returns (ModelCardResponse);
+  rpc GetFairnessAudit(FairnessAuditRequest) returns (FairnessAuditResponse);
+  rpc AnalyzeDrift(DriftRequest) returns (DriftResponse);
+  rpc TriggerRetrain(RetrainRequest) returns (RetrainResponse);
+  rpc GetRetrainStatus(RetrainStatusRequest) returns (RetrainStatusResponse);
+  rpc PromoteModel(PromoteRequest) returns (PromoteResponse);
+  rpc RollbackModel(RollbackRequest) returns (RollbackResponse);
+}
+
+enum RiskTier {
+  RISK_TIER_UNSPECIFIED = 0;
+  APPROVE = 1;
+  MANUAL_REVIEW = 2;
+  REJECT = 3;
+}
+
+enum ContributionDirection {
+  CONTRIBUTION_DIRECTION_UNSPECIFIED = 0;
+  INCREASE_RISK = 1;
+  DECREASE_RISK = 2;
+}
+
+enum DriftStatus {
+  DRIFT_STATUS_UNSPECIFIED = 0;
+  NORMAL = 1;
+  WARNING = 2;
+  CRITICAL = 3;
+}
+
+enum RetrainState {
+  RETRAIN_STATE_UNSPECIFIED = 0;
+  QUEUED = 1;
+  RUNNING = 2;
+  COMPLETED = 3;
+  FAILED = 4;
+}
+
+// 23 canonical features from the UCI Default of Credit Card Clients dataset.
+message CreditFeatures {
+  double limit_bal = 1;
+  int32 sex = 2;
+  int32 education = 3;
+  int32 marriage = 4;
+  int32 age = 5;
+  int32 pay_0 = 6;
+  int32 pay_2 = 7;
+  int32 pay_3 = 8;
+  int32 pay_4 = 9;
+  int32 pay_5 = 10;
+  int32 pay_6 = 11;
+  double bill_amt1 = 12;
+  double bill_amt2 = 13;
+  double bill_amt3 = 14;
+  double bill_amt4 = 15;
+  double bill_amt5 = 16;
+  double bill_amt6 = 17;
+  double pay_amt1 = 18;
+  double pay_amt2 = 19;
+  double pay_amt3 = 20;
+  double pay_amt4 = 21;
+  double pay_amt5 = 22;
+  double pay_amt6 = 23;
+}
+
+message FeatureContribution {
+  string feature_name = 1;
+  string label_id = 2;
+  double impact_value = 3;
+  ContributionDirection direction = 4;
+  string explanation_id = 5;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+  string champion_version = 2;
+  string challenger_version = 3;
+  repeated string loaded_models = 4;
+  string uptime_started_at = 5;
+}
+
+message ScoreRequest {
+  string request_id = 1;
+  string model_lane = 2; // "champion" or "challenger"
+  CreditFeatures features = 3;
+  bool include_explanation = 4;
+}
+
+message ScoreResponse {
+  string request_id = 1;
+  string model_version = 2;
+  string model_lane = 3;
+  double default_probability = 4;
+  RiskTier risk_tier = 5;
+  double inference_latency_ms = 6;
+  repeated FeatureContribution explanations = 7;
+  double approve_threshold = 8;
+  double reject_threshold = 9;
+}
+
+message BatchScoreRequest {
+  string batch_id = 1;
+  string model_lane = 2; // "champion" or "challenger"
+  repeated ScoreRequest items = 3;
+}
+
+message BatchScoreResponse {
+  string batch_id = 1;
+  string model_version = 2;
+  string model_lane = 3;
+  repeated ScoreResponse results = 4;
+  double total_latency_ms = 5;
+  double throughput_per_sec = 6;
+}
+
+message ConfusionMatrix {
+  int64 tn = 1;
+  int64 fp = 2;
+  int64 fn = 3;
+  int64 tp = 4;
+}
+
+message EvaluationMetrics {
+  double recall = 1;
+  double precision = 2;
+  double f1 = 3;
+  double roc_auc = 4;
+  double pr_auc = 5;
+  double accuracy = 6;
+  ConfusionMatrix confusion_matrix = 7;
+  double approve_threshold = 8;
+  double reject_threshold = 9;
+}
+
+message ModelBenchmark {
+  double native_p50_ms = 1;
+  double native_p95_ms = 2;
+  double native_p99_ms = 3;
+  double onnx_p50_ms = 4;
+  double onnx_p95_ms = 5;
+  double onnx_p99_ms = 6;
+  double native_batch500_ms = 7;
+  double onnx_batch500_ms = 8;
+  double onnx_throughput_per_sec = 9;
+  double onnx_max_abs_diff = 10;
+}
+
+message ModelSummary {
+  string model_version = 1;
+  string model_name = 2;
+  string architecture = 3;
+  string role = 4; // "champion", "challenger", "baseline", "archived"
+  EvaluationMetrics test_metrics = 5;
+  ModelBenchmark benchmark = 6;
+}
+
+message ModelCardRequest {
+  string model_version = 1; // empty returns active champion
+}
+
+message ModelCardResponse {
+  string model_version = 1;
+  string model_name = 2;
+  string dataset_name = 3;
+  int64 total_rows = 4;
+  int64 train_rows = 5;
+  int64 val_rows = 6;
+  int64 test_rows = 7;
+  double positive_rate = 8;
+  string intended_use_id = 9;
+  repeated string limitations_id = 10;
+  repeated string ethical_considerations_id = 11;
+  EvaluationMetrics test_metrics = 12;
+  ModelBenchmark benchmark = 13;
+  repeated ModelSummary all_models = 14;
+  string generated_at = 15;
+}
+
+message GroupFairnessMetric {
+  string attribute = 1;
+  string group_label = 2;
+  int64 sample_count = 3;
+  double positive_label_rate = 4;
+  double selection_rate = 5;
+  double true_positive_rate = 6; // Equal Opportunity metric (Recall)
+  double false_positive_rate = 7;
+  double equal_opportunity_gap = 8;
+  bool meets_threshold = 9;
+}
+
+message ProxyCorrelation {
+  string sensitive_attribute = 1;
+  string feature_name = 2;
+  string feature_label_id = 3;
+  double correlation = 4;
+  string risk_level = 5; // "LOW", "MEDIUM", "HIGH"
+}
+
+message FairnessAuditRequest {
+  string model_version = 1; // empty uses active champion
+  string compare_with_version = 2;
+}
+
+message FairnessAuditResponse {
+  string model_version = 1;
+  double overall_recall = 2;
+  double max_equal_opportunity_gap = 3;
+  double max_subgroup_recall_drop = 4;
+  bool fairness_gate_passed = 5;
+  string gate_reason_id = 6;
+  repeated GroupFairnessMetric group_metrics = 7;
+  repeated ProxyCorrelation proxy_correlations = 8;
+  string evaluated_at = 9;
+}
+
+message FeatureDrift {
+  string feature_name = 1;
+  string label_id = 2;
+  double psi = 3;
+  double baseline_mean = 4;
+  double current_mean = 5;
+  DriftStatus status = 6;
+}
+
+message DriftRequest {
+  string scenario = 1; // "normal", "data_drift", "concept_drift"
+  repeated CreditFeatures samples = 2;
+  double delayed_label_default_rate = 3;
+}
+
+message DriftResponse {
+  string snapshot_id = 1;
+  string scenario = 2;
+  string model_version = 3;
+  double overall_psi = 4;
+  double score_drift_psi = 5;
+  DriftStatus status = 6;
+  string diagnosis_id = 7;
+  string recommended_action_id = 8;
+  bool retrain_recommended = 9;
+  int64 sample_count = 10;
+  repeated FeatureDrift feature_drifts = 11;
+  string evaluated_at = 12;
+}
+
+message RetrainRequest {
+  string triggered_by = 1;
+  string reason = 2;
+  string scenario = 3; // optional scenario context
+  string architecture = 4; // "lightgbm" or "mlp_deep_learning"
+}
+
+message RetrainResponse {
+  string job_id = 1;
+  RetrainState state = 2;
+  string message = 3;
+}
+
+message RetrainStatusRequest {
+  string job_id = 1;
+}
+
+message RetrainStatusResponse {
+  string job_id = 1;
+  RetrainState state = 2;
+  int32 progress_percent = 3;
+  string stage_message = 4;
+  string candidate_version = 5;
+  EvaluationMetrics candidate_metrics = 6;
+  EvaluationMetrics champion_metrics = 7;
+  bool fairness_gate_passed = 8;
+  string error_message = 9;
+  string updated_at = 10;
+}
+
+message PromoteRequest {
+  string target_version = 1;
+  string requested_by = 2;
+  bool force_override = 3;
+  string override_reason = 4;
+}
+
+message PromoteResponse {
+  bool promoted = 1;
+  string previous_champion = 2;
+  string new_champion = 3;
+  bool fairness_gate_passed = 4;
+  string message = 5;
+}
+
+message RollbackRequest {
+  string target_version = 1; // empty rolls back to previous champion
+  string requested_by = 2;
+  string reason = 3;
+}
+
+message RollbackResponse {
+  bool rolled_back = 1;
+  string previous_champion = 2;
+  string active_champion = 3;
+  string message = 4;
+}
