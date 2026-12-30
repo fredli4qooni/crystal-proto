@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate-proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Pasang alat Protobuf Python dan Go
+        run: |
+          pip install grpcio-tools
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+      - name: Uji kompilasi credit_risk.proto
+        run: |
+          mkdir -p /tmp/proto-out/py /tmp/proto-out/go
+          python -m grpc_tools.protoc \
+            -I proto \
+            --python_out=/tmp/proto-out/py \
+            --grpc_python_out=/tmp/proto-out/py \
+            --go_out=/tmp/proto-out/go \
+            --go_opt=paths=source_relative \
+            --go-grpc_out=/tmp/proto-out/go \
+            --go-grpc_opt=paths=source_relative \
+            proto/credit_risk.proto
+          test -f /tmp/proto-out/py/credit_risk_pb2.py
+          test -f /tmp/proto-out/py/credit_risk_pb2_grpc.py
+          test -f /tmp/proto-out/go/credit_risk.pb.go
+          test -f /tmp/proto-out/go/credit_risk_grpc.pb.go
